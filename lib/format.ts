@@ -51,6 +51,18 @@ export function fmtLogTime(iso?: string | null, timeZone?: string): string {
   });
 }
 
+/** Calendar day (YYYY-MM-DD) of an instant in the given timezone, independent of the UI locale. */
+export function dayInTimezone(d: Date, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
 export function pad(n: number): string {
   return String(n).padStart(2, '0');
 }

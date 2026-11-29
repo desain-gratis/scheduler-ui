@@ -8,7 +8,7 @@ import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { cancelTaskExecution, describeError, listTaskExecutions } from '@/lib/api';
-import { fmtDateTime, prettyJson, ymd } from '@/lib/format';
+import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useMediaQuery } from '@/lib/useMediaQuery';
@@ -17,7 +17,8 @@ import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/
 
 /**
  * URL params (all optional) — the page is fully described by its URL:
- *   queue_id, recurring_task_id, day (YYYY-MM-DD), status (repeatable), q (search),
+ *   queue_id, recurring_task_id, status (repeatable), q (search),
+ *   day (YYYY-MM-DD, or "all"; absent = today in the selected timezone),
  *   selected (execution id => detail dialog)
  *
  * The list is sorted by scheduled time, ascending, and virtualized (react-virtualized) so that
@@ -62,7 +63,9 @@ export default function ExecutionsPage() {
   const queueId = get('queue_id');
   const recurringId = get('recurring_task_id');
   const dayParam = get('day');
-  const day = isValidYmd(dayParam) ? dayParam : '';
+  // Default view is today (in the selected timezone); "all" shows every day. `day` is '' for "all".
+  const today = useMemo(() => dayInTimezone(new Date(), timezone), [timezone]);
+  const day = dayParam === 'all' ? '' : isValidYmd(dayParam) ? dayParam : today;
   const search = get('q');
   const selectedId = get('selected');
   const statusKey = getAll('status').join(',');
@@ -104,39 +107,37 @@ export default function ExecutionsPage() {
   const initialLoading = state === 'loading' && tasks.length === 0;
   const refreshing = state === 'loading' && tasks.length > 0;
 
-  // Filtered, then sorted by scheduled time ascending (oldest first).
-  const sorted = useMemo(() => {
+  // Everything except the status filter, so the status chips can show counts for the visible day.
+  const base = useMemo(() => {
     const s = search.trim().toLowerCase();
-    return tasks
-      .filter((t) => {
-        if (statuses.length && !statuses.includes(t.status)) return false;
-        if (recurringId && t.recurring_task_id !== recurringId) return false;
-        if (day) {
-          // Compare the calendar day in the selected timezone.
-          const local = new Intl.DateTimeFormat('en-CA', {
-            timeZone: timezone,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).format(new Date(t.scheduled_run_at));
-          if (local !== day) return false;
-        }
-        if (s) {
-          const hay = `${t.id} ${t.queue_id} ${prettyJson(t.input)} ${prettyJson(
-            t.execution_state?.output,
-          )}`.toLowerCase();
-          if (!hay.includes(s)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => runTime(a) - runTime(b));
-  }, [tasks, statuses, recurringId, day, search, timezone]);
+    return tasks.filter((t) => {
+      if (recurringId && t.recurring_task_id !== recurringId) return false;
+      // Compare the calendar day in the selected timezone.
+      if (day && dayInTimezone(new Date(t.scheduled_run_at), timezone) !== day) return false;
+      if (s) {
+        const hay = `${t.id} ${t.queue_id} ${prettyJson(t.input)} ${prettyJson(
+          t.execution_state?.output,
+        )}`.toLowerCase();
+        if (!hay.includes(s)) return false;
+      }
+      return true;
+    });
+  }, [tasks, recurringId, day, search, timezone]);
+
+  // Then the status filter, sorted by scheduled time ascending (oldest first).
+  const sorted = useMemo(
+    () =>
+      base
+        .filter((t) => !statuses.length || statuses.includes(t.status))
+        .sort((a, b) => runTime(a) - runTime(b)),
+    [base, statuses],
+  );
 
   const statusCounts = useMemo(() => {
     const m: Partial<Record<ExecutionStatus, number>> = {};
-    for (const t of tasks) m[t.status] = (m[t.status] || 0) + 1;
+    for (const t of base) m[t.status] = (m[t.status] || 0) + 1;
     return m;
-  }, [tasks]);
+  }, [base]);
 
   const selected = useMemo(
     () => (selectedId ? (tasks.find((t) => t.id === selectedId) ?? null) : null),
@@ -150,9 +151,9 @@ export default function ExecutionsPage() {
   const initialIndex = useMemo(() => {
     if (sorted.length === 0) return 0;
     // A specific past/future day is read from its start, not from "now".
-    if (day && day !== ymd(new Date())) return 0;
+    if (day && day !== today) return 0;
     return anchorIndex >= 0 ? anchorIndex : sorted.length - 1;
-  }, [sorted.length, day, anchorIndex]);
+  }, [sorted.length, day, today, anchorIndex]);
 
   const filterKey = [cfg.baseUrl, cfg.namespace, queueId, recurringId, day, search, statusKey].join(
     '|',
@@ -222,7 +223,8 @@ export default function ExecutionsPage() {
     }
   };
 
-  const hasFilters = statuses.length > 0 || !!day;
+  // Anything other than the default view (today, no status filter).
+  const hasFilters = statuses.length > 0 || dayParam !== '';
 
   // ---- rows ----
   const rowRenderer = ({ index, key, style }: ListRowProps) => {
@@ -343,12 +345,15 @@ export default function ExecutionsPage() {
               type="date"
               className="input"
               value={day}
-              onChange={(e) => push({ day: e.target.value })}
+              onChange={(e) => push({ day: e.target.value || 'all' })}
             />
           </div>
-          <div className="flex items-end">
-            <button className="btn w-full" onClick={() => push({ day: ymd(new Date()) })}>
+          <div className="flex items-end gap-2">
+            <button className="btn flex-1" onClick={() => push({ day: null })}>
               Today
+            </button>
+            <button className="btn flex-1" onClick={() => push({ day: 'all' })}>
+              All days
             </button>
           </div>
           <div className="col-span-2 sm:w-56">
@@ -413,7 +418,7 @@ export default function ExecutionsPage() {
             className="shrink-0 whitespace-nowrap text-xs text-slate-500 underline"
             onClick={() => push({ status: null, day: null })}
           >
-            clear filters
+            reset filters
           </button>
         )}
       </div>
@@ -439,14 +444,23 @@ export default function ExecutionsPage() {
               message={
                 tasks.length === 0
                   ? 'No task executions found in this namespace.'
-                  : 'No executions match the current filters.'
+                  : day
+                    ? `No executions on ${day} match the current filters.`
+                    : 'No executions match the current filters.'
               }
             >
-              {hasFilters && (
-                <button className="btn" onClick={() => push({ status: null, day: null })}>
-                  Clear filters
-                </button>
-              )}
+              <div className="flex flex-wrap justify-center gap-2">
+                {day && tasks.length > 0 && (
+                  <button className="btn" onClick={() => push({ day: 'all' })}>
+                    Show all days
+                  </button>
+                )}
+                {hasFilters && (
+                  <button className="btn" onClick={() => push({ status: null, day: null })}>
+                    Reset filters
+                  </button>
+                )}
+              </div>
             </EmptyPanel>
           </div>
         ) : (
