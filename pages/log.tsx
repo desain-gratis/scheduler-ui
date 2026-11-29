@@ -25,43 +25,34 @@ const MAX_LINES = 5000;
 
 type Conn = 'connecting' | 'live' | 'ended' | 'error';
 
-const LEVEL_STYLES: Record<string, string> = {
-  DEBUG: 'bg-slate-100 text-slate-600 ring-slate-200',
-  INFO: 'bg-sky-100 text-sky-800 ring-sky-200',
-  WARN: 'bg-amber-100 text-amber-800 ring-amber-200',
-  WARNING: 'bg-amber-100 text-amber-800 ring-amber-200',
-  ERROR: 'bg-red-100 text-red-800 ring-red-200',
+// Terminal colours (on a dark background). Only the level is coloured; the rest stays plain.
+const LEVEL_COLORS: Record<string, string> = {
+  DEBUG: 'text-slate-500',
+  INFO: 'text-sky-400',
+  WARN: 'text-amber-400',
+  WARNING: 'text-amber-400',
+  ERROR: 'text-red-400',
 };
 
+/** One log line as plain text: `time LEVEL message`. Cheap to render (one div, three spans). */
 const LogRow = memo(function LogRow({ e, timezone }: { e: LogEntry; timezone: string }) {
   const level = e.level.toUpperCase();
-  const levelStyle = LEVEL_STYLES[level] ?? 'bg-slate-100 text-slate-600 ring-slate-200';
   return (
     <div
-      className={`border-b border-slate-100 px-3 py-1.5 sm:grid sm:grid-cols-[6.5rem_4rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-3 ${
-        level === 'ERROR' ? 'bg-red-50/50' : ''
-      }`}
+      className="whitespace-pre-wrap break-words"
       title={e.time ? fmtDateTime(e.time, timezone, { weekday: true }) : undefined}
     >
-      <div className="flex items-center gap-2 sm:contents">
-        <time dateTime={e.time} className="font-mono text-xs text-slate-500">
-          {e.unparsed ? '' : fmtLogTime(e.time, timezone)}
-        </time>
-        <span
-          className={`inline-block w-14 rounded px-1.5 py-0.5 text-center font-mono text-[0.65rem] font-semibold ring-1 ring-inset ${
-            e.unparsed ? 'invisible' : levelStyle
-          }`}
-        >
-          {level || '—'}
-        </span>
-      </div>
-      <p
-        className={`mt-0.5 whitespace-pre-wrap break-words font-mono text-xs sm:mt-0 ${
-          e.unparsed ? 'text-slate-500' : 'text-slate-800'
-        }`}
-      >
+      {!e.unparsed && (
+        <>
+          <span className="text-slate-500">{fmtLogTime(e.time, timezone)}</span>{' '}
+          <span className={`font-semibold ${LEVEL_COLORS[level] ?? 'text-slate-400'}`}>
+            {level.padEnd(5)}
+          </span>{' '}
+        </>
+      )}
+      <span className={e.unparsed ? 'text-slate-500' : level === 'ERROR' ? 'text-red-300' : ''}>
         {e.msg}
-      </p>
+      </span>
     </div>
   );
 });
@@ -309,16 +300,16 @@ export default function LogPage() {
           <div
             ref={box}
             onScroll={onScroll}
-            className="h-[70vh] min-h-[22rem] overflow-y-auto overscroll-contain rounded-md border border-slate-200 bg-white supports-[height:1dvh]:h-[70dvh]"
+            className="h-[70vh] min-h-[22rem] overflow-y-auto overscroll-contain rounded-md bg-slate-950 px-3 py-2 font-mono text-[0.7rem] leading-5 text-slate-200 supports-[height:1dvh]:h-[70dvh] sm:text-xs"
           >
             {dropped > 0 && (
-              <div className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-center text-xs text-slate-500">
-                Showing the latest {MAX_LINES.toLocaleString()} lines ({dropped.toLocaleString()}{' '}
-                older hidden)
+              <div className="pb-1 text-slate-500">
+                … {dropped.toLocaleString()} older lines hidden (showing the latest{' '}
+                {MAX_LINES.toLocaleString()})
               </div>
             )}
             {entries.length === 0 ? (
-              <div className="flex h-full items-center justify-center px-4 text-center text-sm text-slate-500">
+              <div className="flex h-full items-center justify-center px-4 text-center text-slate-500">
                 {conn === 'connecting'
                   ? 'Connecting to the log stream…'
                   : conn === 'live'
