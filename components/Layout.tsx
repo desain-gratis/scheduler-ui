@@ -7,6 +7,7 @@ const NAV = [
   { href: '/', label: 'Calendar' },
   { href: '/executions', label: 'Executions' },
   { href: '/recurring', label: 'Recurring' },
+  { href: '/workers', label: 'Workers' },
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {

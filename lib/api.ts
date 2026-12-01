@@ -5,6 +5,7 @@ import {
   HourlyCount,
   RecurringTask,
   TaskExecution,
+  Worker,
 } from '@/types/scheduler';
 
 export interface ApiConfig {
@@ -168,4 +169,8 @@ export async function getHourlyCount(
   return unwrap(
     await request(cfg, '/task/hourly', { query: aggregationQuery(p), signal: opts.signal }),
   );
+}
+
+export async function listWorkers(cfg: ApiConfig, opts: RequestOptions = {}): Promise<Worker[]> {
+  return unwrap(await request(cfg, '/worker', { signal: opts.signal }));
 }
