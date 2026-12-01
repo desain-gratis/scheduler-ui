@@ -12,7 +12,9 @@ import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useMediaQuery } from '@/lib/useMediaQuery';
+import { parseTaskEvent, taskSocketUrl, useLiveTasks, useLiveTaskStore } from '@/lib/useLiveTasks';
 import { useUrlState } from '@/lib/useUrlState';
+import { useWebSocket } from '@/lib/useWebSocket';
 import { useWorkers, workerName } from '@/lib/useWorkers';
 import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/scheduler';
 
@@ -29,6 +31,8 @@ import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/
 
 const CANCELLABLE: ExecutionStatus[] = ['PENDING', 'IN_PROGRESS'];
 const EMPTY_TASKS: TaskExecution[] = [];
+/** How long the list waits for the websocket to connect before loading anyway. */
+const WS_WAIT_MS = 3000;
 
 // Row geometry (px). Rows have a fixed height, which is what lets the list virtualize cheaply
 // and keeps the layout from shifting while data loads.
@@ -112,7 +116,42 @@ export default function ExecutionsPage() {
       listTaskExecutions(cfg, { queue_id: queueId || undefined }, { signal }),
     [cfg, queueId],
   );
-  const { data: tasks, state, error, reload } = useAsyncData(fetchTasks, ready, EMPTY_TASKS);
+
+  // Live updates: the socket is opened BEFORE the list is requested, so nothing that happens in
+  // between is missed. If it cannot connect (or is slow) the list loads anyway after a moment.
+  const live = useLiveTaskStore();
+  const wsUrl = useMemo(() => (ready ? taskSocketUrl(cfg) : null), [ready, cfg]);
+  const [wsWaitedOut, setWsWaitedOut] = useState(false);
+  const reloadRef = useRef<() => void>(() => {});
+  const wsStatus = useWebSocket({
+    url: wsUrl,
+    onMessage: (data) => {
+      const t = parseTaskEvent(data);
+      if (t) live.push(t);
+    },
+    // After a dropped connection events may have been missed: load the list again.
+    onOpen: (reconnected) => reconnected && reloadRef.current(),
+  });
+  useEffect(() => {
+    if (!wsUrl) return;
+    setWsWaitedOut(false);
+    const id = setTimeout(() => setWsWaitedOut(true), WS_WAIT_MS);
+    return () => clearTimeout(id);
+  }, [wsUrl]);
+  const listEnabled = ready && (!wsUrl || wsStatus !== 'connecting' || wsWaitedOut);
+
+  const {
+    data: fetched,
+    state,
+    error,
+    reload,
+  } = useAsyncData(fetchTasks, listEnabled, EMPTY_TASKS);
+  reloadRef.current = reload;
+  const acceptLive = useCallback(
+    (t: TaskExecution) => !queueId || t.queue_id === queueId,
+    [queueId],
+  );
+  const tasks = useLiveTasks(live, fetched, state === 'loading', acceptLive);
 
   const initialLoading = state === 'loading' && tasks.length === 0;
   const refreshing = state === 'loading' && tasks.length > 0;
@@ -330,7 +369,26 @@ export default function ExecutionsPage() {
             ) : state === 'error' ? (
               'Could not load'
             ) : (
-              `${sorted.length} of ${tasks.length} shown`
+              <>
+                {`${sorted.length} of ${tasks.length} shown`}
+                <span
+                  className="ml-2 inline-flex items-center gap-1"
+                  role="status"
+                  title={
+                    wsStatus === 'open'
+                      ? 'Receiving live updates'
+                      : 'Live updates are off; reconnecting. Use Refresh to reload.'
+                  }
+                >
+                  <span
+                    aria-hidden
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      wsStatus === 'open' ? 'bg-emerald-500' : 'bg-slate-300'
+                    }`}
+                  />
+                  {wsStatus === 'open' ? 'Live' : 'Not live'}
+                </span>
+              </>
             )}
           </div>
         </div>
