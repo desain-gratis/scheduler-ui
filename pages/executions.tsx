@@ -13,11 +13,12 @@ import { isValidYmd } from '@/lib/params';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useMediaQuery } from '@/lib/useMediaQuery';
 import { useUrlState } from '@/lib/useUrlState';
+import { useWorkers, workerName } from '@/lib/useWorkers';
 import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/scheduler';
 
 /**
  * URL params (all optional) — the page is fully described by its URL:
- *   queue_id, recurring_task_id, status (repeatable), q (search),
+ *   queue_id, recurring_task_id, worker (node number, or "none" = unassigned), status (repeatable), q (search),
  *   day (YYYY-MM-DD, or "all"; absent = today in the selected timezone),
  *   selected (execution id => detail dialog)
  *
@@ -57,6 +58,11 @@ export default function ExecutionsPage() {
   const ready = settingsReady && urlReady;
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   // Dates here always show the short day of week (default locale), e.g. to spot weekends.
+  // "tc-jkt1 (node 1)" once the workers are loaded, plain "node 1" until then.
+  const nodeLabel = (n: number) => {
+    const name = nameOf(n);
+    return name ? `${name} (node ${n})` : `node ${n}`;
+  };
   const fmt = (iso?: string | null) => fmtDateTime(iso, timezone, { weekday: true });
 
   // ---- state that lives in the URL ----
@@ -66,6 +72,7 @@ export default function ExecutionsPage() {
   // Default view is today (in the selected timezone); "all" shows every day. `day` is '' for "all".
   const today = useMemo(() => dayInTimezone(new Date(), timezone), [timezone]);
   const day = dayParam === 'all' ? '' : isValidYmd(dayParam) ? dayParam : today;
+  const workerParam = get('worker');
   const search = get('q');
   const selectedId = get('selected');
   const statusKey = getAll('status').join(',');
@@ -96,6 +103,9 @@ export default function ExecutionsPage() {
     setCancelError('');
   }, [selectedId]);
 
+  // Workers: used for the filter and to show host names instead of node numbers.
+  const { workers, nameOf } = useWorkers();
+
   // ---- data: loaded asynchronously once the URL has been read ----
   const fetchTasks = useCallback(
     (signal: AbortSignal) =>
@@ -112,6 +122,11 @@ export default function ExecutionsPage() {
     const s = search.trim().toLowerCase();
     return tasks.filter((t) => {
       if (recurringId && t.recurring_task_id !== recurringId) return false;
+      if (workerParam === 'none') {
+        if (t.assignment_state) return false;
+      } else if (workerParam && t.assignment_state?.assigned_to !== Number(workerParam)) {
+        return false;
+      }
       // Compare the calendar day in the selected timezone.
       if (day && dayInTimezone(new Date(t.scheduled_run_at), timezone) !== day) return false;
       if (s) {
@@ -122,7 +137,7 @@ export default function ExecutionsPage() {
       }
       return true;
     });
-  }, [tasks, recurringId, day, search, timezone]);
+  }, [tasks, recurringId, workerParam, day, search, timezone]);
 
   // Then the status filter, sorted by scheduled time ascending (oldest first).
   const sorted = useMemo(
@@ -155,7 +170,7 @@ export default function ExecutionsPage() {
     return anchorIndex >= 0 ? anchorIndex : sorted.length - 1;
   }, [sorted.length, day, today, anchorIndex]);
 
-  const filterKey = [cfg.baseUrl, cfg.namespace, queueId, recurringId, day, search, statusKey].join(
+  const filterKey = [cfg.baseUrl, cfg.namespace, queueId, recurringId, workerParam, day, search, statusKey].join(
     '|',
   );
   const pendingSnap = useRef(true);
@@ -224,7 +239,7 @@ export default function ExecutionsPage() {
   };
 
   // Anything other than the default view (today, no status filter).
-  const hasFilters = statuses.length > 0 || dayParam !== '';
+  const hasFilters = statuses.length > 0 || dayParam !== '' || workerParam !== '';
 
   // ---- rows ----
   const rowRenderer = ({ index, key, style }: ListRowProps) => {
@@ -336,6 +351,29 @@ export default function ExecutionsPage() {
               onKeyDown={(e) => e.key === 'Enter' && commitQueue()}
             />
           </div>
+          <div className="col-span-2 sm:w-44">
+            <label className="label" htmlFor="f-worker">
+              Worker
+            </label>
+            <select
+              id="f-worker"
+              className="input"
+              value={workerParam}
+              onChange={(e) => push({ worker: e.target.value })}
+            >
+              <option value="">Any worker</option>
+              {workers.map((w) => (
+                <option key={w.id} value={String(w.id_int)}>
+                  {workerName(w)} (node {w.id_int})
+                </option>
+              ))}
+              {/* A worker from the URL that is not (yet) in the list must still be shown as selected. */}
+              {workerParam && workerParam !== 'none' && !workers.some((w) => String(w.id_int) === workerParam) && (
+                <option value={workerParam}>node {workerParam}</option>
+              )}
+              <option value="none">Unassigned</option>
+            </select>
+          </div>
           <div className="sm:w-40">
             <label className="label" htmlFor="f-day">
               Day ({timezone})
@@ -416,7 +454,7 @@ export default function ExecutionsPage() {
         {hasFilters && (
           <button
             className="shrink-0 whitespace-nowrap text-xs text-slate-500 underline"
-            onClick={() => push({ status: null, day: null })}
+            onClick={() => push({ status: null, day: null, worker: null })}
           >
             reset filters
           </button>
@@ -456,7 +494,7 @@ export default function ExecutionsPage() {
                   </button>
                 )}
                 {hasFilters && (
-                  <button className="btn" onClick={() => push({ status: null, day: null })}>
+                  <button className="btn" onClick={() => push({ status: null, day: null, worker: null })}>
                     Reset filters
                   </button>
                 )}
@@ -624,7 +662,7 @@ export default function ExecutionsPage() {
                 <dd>
                   {selected.assignment_status}
                   {selected.assignment_state &&
-                    ` — node ${selected.assignment_state.assigned_to} (by ${selected.assignment_state.assigned_by}, ×${selected.assignment_state.assignment_count})`}
+                    ` — ${nodeLabel(selected.assignment_state.assigned_to)} (by ${nodeLabel(selected.assignment_state.assigned_by)}, ×${selected.assignment_state.assignment_count})`}
                 </dd>
               </dl>
               <div>

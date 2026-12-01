@@ -123,3 +123,17 @@ export interface LogEntry {
   /** Set when the line was not valid JSON; `msg` then holds the raw text. */
   unparsed?: boolean;
 }
+
+/** A node that runs tasks. `id_int` is what `assignment_state.assigned_to` / `assigned_by` refer to. */
+export interface Worker {
+  namespace: string;
+  id: string;
+  id_int: number;
+  /** Queues this worker serves, keyed by queue id. */
+  queue: Record<string, { id: string }> | null;
+  /** Often empty; the host of `log_url` is then the best name we have. */
+  host: string;
+  log_url: string;
+  url?: string;
+  published_at: string;
+}
