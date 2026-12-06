@@ -144,10 +144,19 @@ export async function listTaskExecutions(
   );
 }
 
-export async function cancelTaskExecution(cfg: ApiConfig, task: TaskExecution): Promise<unknown> {
+export async function cancelTaskExecution(
+  cfg: ApiConfig,
+  task: TaskExecution,
+  reason?: string,
+): Promise<unknown> {
+  const cancel_reason = reason?.trim();
   return request(cfg, '/task/cancel', {
     method: 'POST',
-    body: JSON.stringify({ ...task, status: 'CANCELLED' }),
+    body: JSON.stringify({
+      ...task,
+      status: 'CANCELLED',
+      ...(cancel_reason ? { cancel_reason } : {}),
+    }),
   });
 }
 
