@@ -1,6 +1,7 @@
 import {
   AggregationParams,
   CreateRecurringTaskInput,
+  CreateTaskInput,
   DailyCount,
   HourlyCount,
   RecurringTask,
@@ -132,6 +133,11 @@ export async function createRecurringTask(
   input: CreateRecurringTaskInput,
 ): Promise<unknown> {
   return request(cfg, '/task/recurring', { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Creates one task execution (run now, or scheduled for a given time). */
+export async function createTask(cfg: ApiConfig, input: CreateTaskInput): Promise<unknown> {
+  return request(cfg, '/task', { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function listTaskExecutions(

@@ -63,6 +63,55 @@ export function dayInTimezone(d: Date, timeZone?: string): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/** Offset of `timeZone` from UTC, in minutes, at the given instant (e.g. +420 for Asia/Jakarta). */
+function tzOffsetMinutes(ms: number, timeZone: string): number {
+  const sec = Math.floor(ms / 1000) * 1000;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(sec));
+  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  const asUtc = Date.UTC(n('year'), n('month') - 1, n('day'), n('hour') % 24, n('minute'), n('second'));
+  return Math.round((asUtc - sec) / 60000);
+}
+
+/** Wall-clock parts of an instant in a timezone: { date: "YYYY-MM-DD", time: "HH:MM:SS" }. */
+export function wallClock(d: Date, timeZone: string): { date: string; time: string } {
+  const off = tzOffsetMinutes(d.getTime(), timeZone);
+  const iso = new Date(Math.floor(d.getTime() / 1000) * 1000 + off * 60000).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 19) };
+}
+
+/** Turns a wall-clock date + time ("YYYY-MM-DD", "HH:MM:SS") in `timeZone` into the instant. */
+export function fromWallClock(date: string, time: string, timeZone: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const t = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(time.trim());
+  if (!m || !t) return null;
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +t[1], +t[2], +(t[3] ?? 0));
+  const off1 = tzOffsetMinutes(guess, timeZone);
+  let ms = guess - off1 * 60000;
+  const off2 = tzOffsetMinutes(ms, timeZone);
+  if (off2 !== off1) ms = guess - off2 * 60000;
+  const d = new Date(ms);
+  // Reject dates the calendar does not have (e.g. 2026-02-31).
+  return wallClock(d, timeZone).date === date ? d : null;
+}
+
+/** RFC3339 with the timezone's UTC offset, second resolution: 2026-12-06T19:00:00+07:00. */
+export function toRFC3339(d: Date, timeZone: string): string {
+  const { date, time } = wallClock(d, timeZone);
+  const off = tzOffsetMinutes(d.getTime(), timeZone);
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  return `${date}T${time}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 export function pad(n: number): string {
   return String(n).padStart(2, '0');
 }

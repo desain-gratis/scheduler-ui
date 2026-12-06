@@ -24,7 +24,7 @@ function serialize(q: Record<string, string | string[] | undefined>): string {
  * - `push` always PUSHES a history entry (shallow, no data-fetching re-run) so the browser Back
  *   button undoes the interaction. Empty values remove the param. Pushing a URL identical to the
  *   current one is skipped, so Back never lands on a duplicate entry.
- * - `open`/`close` handle detail views/modals: opening pushes a param; closing goes Back when the
+ * - `open`/`close` handle detail views/modals: opening pushes a param (plus optional `extra` ones); closing goes Back when the
  *   view was opened from inside the app (so no duplicate history entries), otherwise pushes the
  *   URL without the param.
  */
@@ -66,9 +66,10 @@ export function useUrlState() {
   );
 
   const open = useCallback(
-    (key: string, value: string) => {
+    (key: string, value: string, extra: ParamUpdates = {}) => {
       openedInApp.current.add(key);
-      return push({ [key]: value });
+      // `extra` params land in the same history entry, so one Back undoes all of them.
+      return push({ ...extra, [key]: value });
     },
     [push],
   );

@@ -137,3 +137,17 @@ export interface Worker {
   url?: string;
   published_at: string;
 }
+
+export type TaskExecutionMode = 'IMMEDIATE' | 'SCHEDULED';
+
+/** Body of POST /task. The server fills in everything else (id, status, published_at, …). */
+export interface CreateTaskInput {
+  namespace: string;
+  queue_id: string;
+  input: unknown;
+  /** RFC3339; the offset is the user's timezone. */
+  user_time: string;
+  /** RFC3339 instant the task should run (now for IMMEDIATE). */
+  scheduled_run_at: string;
+  execution_mode: TaskExecutionMode;
+}

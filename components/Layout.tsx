@@ -7,6 +7,7 @@ const NAV = [
   { href: '/', label: 'Calendar' },
   { href: '/executions', label: 'Executions' },
   { href: '/recurring', label: 'Recurring' },
+  { href: '/queues', label: 'Queues' },
   { href: '/workers', label: 'Workers' },
 ];
 
