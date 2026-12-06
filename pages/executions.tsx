@@ -99,6 +99,7 @@ export default function ExecutionsPage() {
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
   // Row the list should scroll to. Set for one render, then cleared (see below).
   const [scrollIndex, setScrollIndex] = useState<number | undefined>(undefined);
   // Row briefly highlighted after scrolling to "now" (cleared on its own, see below).
@@ -109,6 +110,7 @@ export default function ExecutionsPage() {
   useEffect(() => setSearchInput(search), [search]);
   useEffect(() => {
     setConfirming(false);
+    setCancelReason('');
     setCancelError('');
   }, [selectedId]);
 
@@ -296,13 +298,14 @@ export default function ExecutionsPage() {
     setCancelling(true);
     setCancelError('');
     try {
-      await cancelTaskExecution(cfg, t);
+      await cancelTaskExecution(cfg, t, cancelReason);
       toast.notify({
         kind: 'success',
         title: 'Execution cancelled',
         message: `${t.queue_id} · ${fmt(t.scheduled_run_at)}`,
       });
       setConfirming(false);
+      setCancelReason('');
       reload();
       reloadDetail();
     } catch (e) {
@@ -687,15 +690,29 @@ export default function ExecutionsPage() {
                 <StatusBadge status={selected.status} />
                 <code className="break-all font-mono text-xs text-slate-600">{selected.id}</code>
                 {CANCELLABLE.includes(selected.status) && (
-                  <div className="w-full sm:ml-auto sm:w-auto">
+                  <div className={confirming ? 'w-full' : 'w-full sm:ml-auto sm:w-auto'}>
                     {confirming ? (
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                        <span className="text-sm text-slate-600">
+                      <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-3">
+                        <p className="text-sm font-medium text-red-800">
                           {selected.status === 'IN_PROGRESS'
                             ? 'This execution is running now. Cancel it?'
                             : 'Cancel this execution?'}
-                        </span>
-                        <div className="flex gap-2">
+                        </p>
+                        <div>
+                          <label className="label" htmlFor="cancel-reason">
+                            Reason (optional, saved with the execution)
+                          </label>
+                          <textarea
+                            id="cancel-reason"
+                            className="input h-20"
+                            maxLength={500}
+                            placeholder="Why is this being cancelled?"
+                            value={cancelReason}
+                            disabled={cancelling}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
                           <button
                             className="btn flex-1 sm:flex-none"
                             disabled={cancelling}
@@ -754,6 +771,12 @@ export default function ExecutionsPage() {
                 <dd>{selected.execution_mode}</dd>
                 <dt className="text-slate-500">Recurring task</dt>
                 <dd className="break-all font-mono text-xs">{selected.recurring_task_id ?? '—'}</dd>
+                {selected.cancel_reason && (
+                  <>
+                    <dt className="text-slate-500">Cancel reason</dt>
+                    <dd className="whitespace-pre-wrap break-words">{selected.cancel_reason}</dd>
+                  </>
+                )}
                 <dt className="text-slate-500">Assignment</dt>
                 <dd>
                   {selected.assignment_status}

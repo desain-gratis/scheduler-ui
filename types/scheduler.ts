@@ -51,6 +51,7 @@ export interface TaskExecution {
   execution_mode: ExecutionMode;
   recurring_task_id: string | null;
   published_at: string;
+  cancel_reason?: string | null;
   /** Where the task's log lives (host of the node that ran it). Absent on older tasks. */
   log_url?: string;
   url?: string;
