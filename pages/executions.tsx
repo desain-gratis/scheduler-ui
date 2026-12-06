@@ -727,12 +727,15 @@ export default function ExecutionsPage() {
               {selected.log_url && (
                 <Link
                   className="btn w-full justify-center sm:w-auto"
+                  // Opens in a new tab so the log can stay open while you keep browsing.
+                  target="_blank"
+                  rel="noopener"
                   href={{
                     pathname: '/log',
                     query: { queue_id: selected.queue_id, task_id: selected.id },
                   }}
                 >
-                  View log →
+                  View log ↗
                 </Link>
               )}
 
