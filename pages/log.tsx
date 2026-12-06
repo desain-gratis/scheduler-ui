@@ -4,7 +4,7 @@ import { EmptyPanel, ErrorPanel, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import { describeError, isAbortError, listTaskExecutions } from '@/lib/api';
+import { describeError, getTaskExecution, isAbortError } from '@/lib/api';
 import { fmtDateTime, fmtLogTime } from '@/lib/format';
 import { parseLogLine, streamLines, tailUrlFromLogUrl } from '@/lib/logStream';
 import { useAsyncData } from '@/lib/useAsyncData';
@@ -69,10 +69,8 @@ export default function LogPage() {
 
   // ---- 1. find the execution (and its log_url) ----
   const fetchTask = useCallback(
-    async (signal: AbortSignal) => {
-      const all = await listTaskExecutions(cfg, { queue_id: queueId }, { signal });
-      return all.find((t) => t.id === taskId) ?? null;
-    },
+    // One lookup by queue + id (GET /task?queue_id=…&id=…), not the whole queue's list.
+    (signal: AbortSignal) => getTaskExecution(cfg, queueId, taskId, { signal }),
     [cfg, queueId, taskId],
   );
   const {
