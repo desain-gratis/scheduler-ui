@@ -180,3 +180,30 @@ export async function getHourlyCount(
 export async function listWorkers(cfg: ApiConfig, opts: RequestOptions = {}): Promise<Worker[]> {
   return unwrap(await request(cfg, '/worker', { signal: opts.signal }));
 }
+
+/**
+ * One task execution by id (GET /task?queue_id=…&id=…) — much cheaper than loading the whole list.
+ * The server needs the queue id together with the id. If it ignores `id` and returns the queue's
+ * tasks, the right one is picked out here. Resolves to null when it does not exist (404 / not in
+ * the response).
+ */
+export async function getTaskExecution(
+  cfg: ApiConfig,
+  queueId: string,
+  id: string,
+  opts: RequestOptions = {},
+): Promise<TaskExecution | null> {
+  try {
+    const body = await request<{ success?: TaskExecution[] | TaskExecution | null } | null>(
+      cfg,
+      '/task',
+      { query: { queue_id: queueId, id }, signal: opts.signal },
+    );
+    const s = body?.success;
+    const list = Array.isArray(s) ? s : s ? [s] : [];
+    return list.find((t) => t.id === id) ?? null;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}

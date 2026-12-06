@@ -3,13 +3,12 @@ import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import Modal from '@/components/Modal';
 import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/StatePanels';
-import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { createTask, describeError } from '@/lib/api';
-import { fmtDateTime, fromWallClock, toRFC3339, wallClock } from '@/lib/format';
+import { dayInTimezone, fmtDateTime, fromWallClock, toRFC3339, wallClock } from '@/lib/format';
 import { useUrlState } from '@/lib/useUrlState';
 import { useWorkers, workerName } from '@/lib/useWorkers';
-import { TaskExecutionMode, Worker } from '@/types/scheduler';
+import { TaskExecution, TaskExecutionMode, Worker } from '@/types/scheduler';
 
 /**
  * URL params:
@@ -39,6 +38,28 @@ function executionsHref(queueId: string, worker?: Worker) {
   return { pathname: '/executions', query };
 }
 
+/** Link to a task execution's detail, with the list on the day it runs (so the list matches). */
+function taskHref(queueId: string, id: string | null, when: Date, timezone: string) {
+  const query: Record<string, string> = {
+    queue_id: queueId,
+    day: dayInTimezone(when, timezone),
+  };
+  if (id) {
+    query.selected = id;
+    query.selected_queue = queueId;
+  }
+  return { pathname: '/executions', query };
+}
+
+/** The server answers with the created TaskExecution; be lenient about a { success } wrapper. */
+function createdTaskId(res: unknown): string | null {
+  const r = res as { id?: unknown; success?: unknown } | null;
+  const t = (r && typeof r.id === 'string' ? r : null) ??
+    (Array.isArray(r?.success) ? r?.success[0] : r?.success);
+  const id = (t as Partial<TaskExecution> | null | undefined)?.id;
+  return typeof id === 'string' && id ? id : null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Create task (run now / schedule)
 // ---------------------------------------------------------------------------------------------
@@ -47,13 +68,11 @@ function CreateTaskForm({
   mode,
   initialQueue,
   queueOptions,
-  onCreated,
   onClose,
 }: {
   mode: TaskExecutionMode;
   initialQueue: string;
   queueOptions: string[];
-  onCreated: (r: { queueId: string; mode: TaskExecutionMode; when: Date }) => void;
   onClose: () => void;
 }) {
   const { cfg, timezone } = useScheduler();
@@ -64,6 +83,12 @@ function CreateTaskForm({
   const [time, setTime] = useState(() => wallClock(new Date(Date.now() + 5 * 60000), timezone).time);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set once the server accepted the task: the dialog then shows where to find it.
+  const [created, setCreated] = useState<{
+    queueId: string;
+    id: string | null;
+    when: Date;
+  } | null>(null);
 
   const scheduled = mode === 'SCHEDULED';
 
@@ -108,7 +133,7 @@ function CreateTaskForm({
     setBusy(true);
     try {
       const iso = toRFC3339(when, timezone);
-      await createTask(cfg, {
+      const res = await createTask(cfg, {
         namespace: cfg.namespace,
         queue_id: q,
         input,
@@ -116,8 +141,7 @@ function CreateTaskForm({
         scheduled_run_at: iso,
         execution_mode: mode,
       });
-      onCreated({ queueId: q, mode, when });
-      onClose();
+      setCreated({ queueId: q, id: createdTaskId(res), when });
     } catch (err) {
       setError(`Could not create the task: ${describeError(err)}`);
     } finally {
@@ -126,6 +150,45 @@ function CreateTaskForm({
   };
 
   const inPast = scheduled && runAt !== null && runAt.getTime() < Date.now();
+
+  if (created) {
+    return (
+      <div className="space-y-3" role="status">
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-800">
+          <div className="font-semibold">{scheduled ? 'Task scheduled' : 'Task submitted'}</div>
+          <div className="mt-0.5 break-all font-mono text-xs">{created.queueId}</div>
+          <div className="mt-1 text-xs">
+            {scheduled
+              ? `Runs ${fmtDateTime(created.when.toISOString(), timezone, { weekday: true })}`
+              : 'It is set to run right away.'}
+          </div>
+          {created.id && (
+            <div className="mt-1 break-all font-mono text-[10px] text-emerald-700">{created.id}</div>
+          )}
+        </div>
+        {!created.id && (
+          <p className="text-xs text-slate-500">
+            The server did not say which task it created, so the link below opens the list for that
+            day instead.
+          </p>
+        )}
+        <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+          <button type="button" className="btn" onClick={() => setCreated(null)}>
+            Create another
+          </button>
+          <button type="button" className="btn" onClick={onClose}>
+            Close
+          </button>
+          <Link
+            className="btn btn-primary"
+            href={taskHref(created.queueId, created.id, created.when, timezone)}
+          >
+            {created.id ? 'View task execution →' : 'View executions →'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={submit} className="space-y-3">
@@ -259,7 +322,6 @@ function CreateTaskForm({
 export default function QueuesPage() {
   const { cfg, timezone } = useScheduler();
   const { get, open, close } = useUrlState();
-  const toast = useToast();
   const { workers, state, error, reload } = useWorkers();
 
   const selectedId = get('selected');
@@ -290,25 +352,6 @@ export default function QueuesPage() {
 
   const openCreate = (queueId: string, mode: 'immediate' | 'scheduled') =>
     open('new', mode, { queue: queueId });
-
-  const onCreated = ({
-    queueId,
-    mode,
-    when,
-  }: {
-    queueId: string;
-    mode: TaskExecutionMode;
-    when: Date;
-  }) => {
-    toast.notify({
-      kind: 'success',
-      title: mode === 'IMMEDIATE' ? 'Task submitted' : 'Task scheduled',
-      message:
-        mode === 'IMMEDIATE'
-          ? `${queueId} is set to run now. Find it under Executions.`
-          : `${queueId} · ${fmtDateTime(when.toISOString(), timezone, { weekday: true })}`,
-    });
-  };
 
   const actionButtons = (queueId: string, className = '') => (
     <div className={`grid grid-cols-2 gap-2 ${className}`}>
@@ -467,7 +510,6 @@ export default function QueuesPage() {
             mode={newMode}
             initialQueue={newQueue}
             queueOptions={queueIds}
-            onCreated={onCreated}
             onClose={() => close('new')}
           />
         </Modal>
