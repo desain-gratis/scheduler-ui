@@ -7,7 +7,7 @@ import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/Stat
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import { cancelTaskExecution, describeError, listTaskExecutions } from '@/lib/api';
+import { cancelTaskExecution, describeError, getTaskExecution, listTaskExecutions } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { useAsyncData } from '@/lib/useAsyncData';
@@ -22,7 +22,8 @@ import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/
  * URL params (all optional) — the page is fully described by its URL:
  *   queue_id, recurring_task_id, worker (node number, or "none" = unassigned), status (repeatable), q (search),
  *   day (YYYY-MM-DD, or "all"; absent = today in the selected timezone),
- *   selected (execution id => detail dialog)
+ *   selected (execution id => detail dialog; looked up by id on the server together with
+ *   selected_queue, or queue_id when set)
  *
  * The list is sorted by scheduled time, ascending, and virtualized (react-virtualized) so that
  * thousands of executions stay smooth. When it opens (and whenever the filters change) it is
@@ -31,6 +32,7 @@ import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/
 
 const CANCELLABLE: ExecutionStatus[] = ['PENDING', 'IN_PROGRESS'];
 const EMPTY_TASKS: TaskExecution[] = [];
+const NO_TASK = null as TaskExecution | null;
 /** How long the list waits for the websocket to connect before loading anyway. */
 const WS_WAIT_MS = 3000;
 
@@ -79,6 +81,9 @@ export default function ExecutionsPage() {
   const workerParam = get('worker');
   const search = get('q');
   const selectedId = get('selected');
+  // The server looks a task up by queue + id. Rows put the queue in `selected_queue`; links that
+  // already filter by queue_id need nothing extra. Without either, the list is used instead.
+  const selectedQueue = get('selected_queue') || get('queue_id');
   const statusKey = getAll('status').join(',');
   const statuses = useMemo(
     () =>
@@ -123,11 +128,17 @@ export default function ExecutionsPage() {
   const wsUrl = useMemo(() => (ready ? taskSocketUrl(cfg) : null), [ready, cfg]);
   const [wsWaitedOut, setWsWaitedOut] = useState(false);
   const reloadRef = useRef<() => void>(() => {});
+  // A live event for the task shown in the dialog (it may not be in the list at all).
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const [detailEvent, setDetailEvent] = useState<TaskExecution | null>(null);
   const wsStatus = useWebSocket({
     url: wsUrl,
     onMessage: (data) => {
       const t = parseTaskEvent(data);
-      if (t) live.push(t);
+      if (!t) return;
+      live.push(t);
+      if (t.id === selectedIdRef.current) setDetailEvent(t);
     },
     // After a dropped connection events may have been missed: load the list again.
     onOpen: (reconnected) => reconnected && reloadRef.current(),
@@ -193,10 +204,33 @@ export default function ExecutionsPage() {
     return m;
   }, [base]);
 
-  const selected = useMemo(
-    () => (selectedId ? (tasks.find((t) => t.id === selectedId) ?? null) : null),
-    [tasks, selectedId],
+  // The dialog is filled from the quickest source: the list (live), a live event, or a lookup by
+  // id on the server, which does not have to wait for the whole list.
+  const fetchDetail = useCallback(
+    (signal: AbortSignal) => getTaskExecution(cfg, selectedQueue, selectedId, { signal }),
+    [cfg, selectedQueue, selectedId],
   );
+  const hasDetailFetch = !!selectedId && !!selectedQueue;
+  const {
+    data: detail,
+    state: detailState,
+    error: detailError,
+    reload: reloadDetail,
+  } = useAsyncData(fetchDetail, ready && hasDetailFetch, NO_TASK);
+
+  const selected = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      tasks.find((t) => t.id === selectedId) ??
+      (detailEvent?.id === selectedId ? detailEvent : null) ??
+      (detail?.id === selectedId ? detail : null)
+    );
+  }, [tasks, selectedId, detailEvent, detail]);
+
+  const dialogLoading = !selected && (hasDetailFetch ? detailState === 'loading' : initialLoading);
+  const dialogFailed = !selected && (hasDetailFetch ? detailState === 'error' : state === 'error');
+  const dialogError = hasDetailFetch ? detailError : error;
+  const retryDialog = hasDetailFetch ? reloadDetail : reload;
 
   // ---- "current time" positioning ----
   // The first row scheduled from now on is marked; if everything is in the past, the newest row.
@@ -270,6 +304,7 @@ export default function ExecutionsPage() {
       });
       setConfirming(false);
       reload();
+      reloadDetail();
     } catch (e) {
       setCancelError(describeError(e));
     } finally {
@@ -292,7 +327,7 @@ export default function ExecutionsPage() {
         <div key={rowKey} style={style} className="pb-2">
           <button
             type="button"
-            onClick={() => open('selected', t.id)}
+            onClick={() => open('selected', t.id, { selected_queue: t.queue_id })}
             className={`card block h-full w-full overflow-hidden p-3 text-left active:bg-slate-50 ${
               flashId ? 'now-flash' : ''
             }`}
@@ -350,7 +385,7 @@ export default function ExecutionsPage() {
           {t.execution_state ? prettyJson(t.execution_state.output) : '—'}
         </div>
         <div className="text-right">
-          <button className="btn" onClick={() => open('selected', t.id)}>
+          <button className="btn" onClick={() => open('selected', t.id, { selected_queue: t.queue_id })}>
             Details
           </button>
         </div>
@@ -626,18 +661,18 @@ export default function ExecutionsPage() {
 
       {selectedId && (
         <Modal title="Task execution" wide onClose={() => close('selected')}>
-          {initialLoading ? (
+          {dialogLoading ? (
             <div className="space-y-3" aria-busy="true">
               <Skeleton className="h-6 w-1/2" />
               <Skeleton className="h-40" />
               <Skeleton className="h-24" />
             </div>
-          ) : state === 'error' ? (
+          ) : dialogFailed ? (
             <ErrorPanel
               minHeight="min-h-[12rem]"
               title="Could not load this execution"
-              message={error}
-              onRetry={reload}
+              message={dialogError}
+              onRetry={retryDialog}
             />
           ) : !selected ? (
             <EmptyPanel minHeight="min-h-[12rem]" message="This execution was not found.">
@@ -692,12 +727,15 @@ export default function ExecutionsPage() {
               {selected.log_url && (
                 <Link
                   className="btn w-full justify-center sm:w-auto"
+                  // Opens in a new tab so the log can stay open while you keep browsing.
+                  target="_blank"
+                  rel="noopener"
                   href={{
                     pathname: '/log',
                     query: { queue_id: selected.queue_id, task_id: selected.id },
                   }}
                 >
-                  View log →
+                  View log ↗
                 </Link>
               )}
 
