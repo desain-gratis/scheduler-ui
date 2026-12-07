@@ -7,16 +7,22 @@ import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/Stat
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import { cancelTaskExecution, describeError, getTaskExecution, listTaskExecutions } from '@/lib/api';
+import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { useAsyncData } from '@/lib/useAsyncData';
+import { useTaskStream } from '@/lib/useTaskStream';
 import { useMediaQuery } from '@/lib/useMediaQuery';
 import { parseTaskEvent, taskSocketUrl, useLiveTasks, useLiveTaskStore } from '@/lib/useLiveTasks';
 import { useUrlState } from '@/lib/useUrlState';
 import { useWebSocket } from '@/lib/useWebSocket';
 import { useWorkers, workerName } from '@/lib/useWorkers';
-import { ALL_EXECUTION_STATUSES, ExecutionStatus, TaskExecution } from '@/types/scheduler';
+import {
+  AggregationParams,
+  ALL_EXECUTION_STATUSES,
+  ExecutionStatus,
+  TaskExecution,
+} from '@/types/scheduler';
 
 /**
  * URL params (all optional) — the page is fully described by its URL:
@@ -118,10 +124,18 @@ export default function ExecutionsPage() {
   const { workers, nameOf } = useWorkers();
 
   // ---- data: loaded asynchronously once the URL has been read ----
-  const fetchTasks = useCallback(
-    (signal: AbortSignal) =>
-      listTaskExecutions(cfg, { queue_id: queueId || undefined }, { signal }),
-    [cfg, queueId],
+  // GET /task/v1 streams the tasks and filters on the server: the day (in the selected timezone),
+  // the worker and the queue. The status filter, search and "unassigned" stay in the browser, so
+  // the status chips can keep showing counts for every status of the visible day.
+  const taskParams = useMemo<AggregationParams>(
+    () => ({
+      timezone,
+      start_date: day || undefined,
+      end_date: day || undefined,
+      assigned_node: /^\d+$/.test(workerParam) ? [Number(workerParam)] : undefined,
+      queue_id: queueId || undefined,
+    }),
+    [timezone, day, workerParam, queueId],
   );
 
   // Live updates: the socket is opened BEFORE the list is requested, so nothing that happens in
@@ -158,16 +172,13 @@ export default function ExecutionsPage() {
     state,
     error,
     reload,
-  } = useAsyncData(fetchTasks, listEnabled, EMPTY_TASKS);
+  } = useTaskStream(cfg, taskParams, listEnabled, EMPTY_TASKS);
   reloadRef.current = reload;
   const acceptLive = useCallback(
     (t: TaskExecution) => !queueId || t.queue_id === queueId,
     [queueId],
   );
   const tasks = useLiveTasks(live, fetched, state === 'loading', acceptLive);
-
-  const initialLoading = state === 'loading' && tasks.length === 0;
-  const refreshing = state === 'loading' && tasks.length > 0;
 
   // Everything except the status filter, so the status chips can show counts for the visible day.
   const base = useMemo(() => {
@@ -205,6 +216,11 @@ export default function ExecutionsPage() {
     for (const t of base) m[t.status] = (m[t.status] || 0) + 1;
     return m;
   }, [base]);
+
+  // Rows of the previous query can still be in `tasks` while a new one streams in, so "loading
+  // with nothing to show" is judged on the rows that pass the current filters.
+  const initialLoading = state === 'loading' && base.length === 0;
+  const refreshing = state === 'loading' && base.length > 0;
 
   // The dialog is filled from the quickest source: the list (live), a live event, or a lookup by
   // id on the server, which does not have to wait for the whole list.
