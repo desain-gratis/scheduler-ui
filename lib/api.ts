@@ -50,20 +50,27 @@ function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path;
 }
 
-async function request<T>(
-  cfg: ApiConfig,
-  path: string,
-  init?: RequestInit & { query?: Record<string, string | string[] | undefined> },
-): Promise<T> {
+type Query = Record<string, string | string[] | undefined>;
+
+/** Full URL for an API path; empty params are left out, arrays repeat the key. */
+export function apiUrl(cfg: ApiConfig, path: string, query?: Query): string {
   const qs = new URLSearchParams();
-  if (init?.query) {
-    for (const [k, v] of Object.entries(init.query)) {
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
       if (v === undefined || v === '') continue;
       if (Array.isArray(v)) v.forEach((item) => qs.append(k, item));
       else qs.append(k, v);
     }
   }
-  const url = joinUrl(cfg.baseUrl, path) + (qs.toString() ? `?${qs.toString()}` : '');
+  return joinUrl(cfg.baseUrl, path) + (qs.toString() ? `?${qs.toString()}` : '');
+}
+
+async function request<T>(
+  cfg: ApiConfig,
+  path: string,
+  init?: RequestInit & { query?: Query },
+): Promise<T> {
+  const url = apiUrl(cfg, path, init?.query);
 
   let res: Response;
   try {
@@ -107,7 +114,7 @@ function unwrap<T>(body: { success?: T[] | null } | null): T[] {
   return body?.success ?? [];
 }
 
-function aggregationQuery(p: AggregationParams) {
+export function aggregationQuery(p: AggregationParams) {
   return {
     timezone: p.timezone,
     start_date: p.start_date,

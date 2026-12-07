@@ -47,9 +47,9 @@ interface Store {
  *
  * - Events (created or updated) replace / add the task with the same id.
  * - The socket is opened before the list is requested, so events can arrive while the list is
- *   loading. The list is a snapshot taken after the socket opened, so for tasks it already
- *   contains it wins over those early events (they could be older than the snapshot); early
- *   events for tasks it does not contain are added.
+ *   loading (or streaming in). The list is a snapshot taken after the socket opened, so for tasks
+ *   it already contains it wins over those early events (they could be older than the snapshot);
+ *   early events for tasks it does not contain are added.
  * - Applying is batched to at most once per frame.
  *
  * Usage: `const live = useLiveTaskStore()` first (its `push` is what the socket calls), then
@@ -99,11 +99,16 @@ export function useLiveTasks(
   const s = live.store.current;
   s.loading = loading;
 
-  // A new list replaced the old one: events applied to the old list no longer matter.
+  // The list changed (it may be growing while it streams in, or be a fresh load). Events that
+  // the list does not contain yet stay applied; events for tasks it does contain are dropped,
+  // because the list is at least as new.
   if (s.lastBase !== base) {
     s.lastBase = base;
     const ids = new Set(base.map((t) => t.id));
     const next = new Map<string, TaskExecution>();
+    s.overlay.forEach((t, id) => {
+      if (!ids.has(id)) next.set(id, t);
+    });
     s.pending.forEach((t, id) => {
       if (!ids.has(id)) next.set(id, t);
     });
