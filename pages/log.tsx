@@ -7,6 +7,7 @@ import { useScheduler } from '@/context/SchedulerContext';
 import { describeError, getTaskExecution, isAbortError } from '@/lib/api';
 import { fmtDateTime, fmtLogTime } from '@/lib/format';
 import { parseLogLine, streamLines, tailUrlFromLogUrl } from '@/lib/logStream';
+import { sortedChildIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useUrlState } from '@/lib/useUrlState';
 import { LogEntry, TaskExecution } from '@/types/scheduler';
@@ -201,6 +202,34 @@ export default function LogPage() {
                 {task && <StatusBadge status={task.status} />}
               </div>
               <div className="break-all font-mono text-xs text-slate-500">{queueId || '—'}</div>
+            </>
+          )}
+        </div>
+        {/* Parent / subtasks (retries): each has its own log. Row height is reserved. */}
+        <div className="flex min-h-[1.75rem] flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          {task && task.parent_id && (
+            <>
+              <span className="text-slate-500">Parent</span>
+              <Link
+                className="btn !px-2 !py-0.5 text-xs"
+                href={{ pathname: '/log', query: { queue_id: queueId, task_id: task.parent_id } }}
+              >
+                ↑ Log of the parent
+              </Link>
+            </>
+          )}
+          {task && sortedChildIds(task).length > 0 && (
+            <>
+              <span className="text-slate-500">Subtasks</span>
+              {sortedChildIds(task).map((id) => (
+                <Link
+                  key={id}
+                  className="btn !px-2 !py-0.5 font-mono text-xs"
+                  href={{ pathname: '/log', query: { queue_id: queueId, task_id: id } }}
+                >
+                  {subtaskLabel(id)} →
+                </Link>
+              ))}
             </>
           )}
         </div>
