@@ -10,6 +10,7 @@ import { useScheduler } from '@/context/SchedulerContext';
 import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
+import { isRootTask, sortedChildIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useTaskStream } from '@/lib/useTaskStream';
 import { useMediaQuery } from '@/lib/useMediaQuery';
@@ -28,6 +29,7 @@ import {
  * URL params (all optional) — the page is fully described by its URL:
  *   queue_id, recurring_task_id, worker (node number, or "none" = unassigned), status (repeatable), q (search),
  *   day (YYYY-MM-DD, or "all"; absent = today in the selected timezone),
+ *   (Only root tasks are listed; subtasks are reached from their parent's detail.)
  *   selected (execution id => detail dialog; looked up by id on the server together with
  *   selected_queue, or queue_id when set)
  *
@@ -63,6 +65,51 @@ function findNowIndex(list: TaskExecution[], ms: number): number {
   return list.findIndex((t) => runTime(t) >= ms);
 }
 
+/** One subtask in the parent's dialog: from the list when loaded, else looked up by id. */
+function SubtaskItem({
+  id,
+  queueId,
+  known,
+  fmt,
+  onOpen,
+}: {
+  id: string;
+  queueId: string;
+  known: TaskExecution | null;
+  fmt: (iso?: string | null) => string;
+  onOpen: () => void;
+}) {
+  const { cfg, ready } = useScheduler();
+  const fetcher = useCallback(
+    (signal: AbortSignal) => getTaskExecution(cfg, queueId, id, { signal }),
+    [cfg, queueId, id],
+  );
+  const { data } = useAsyncData(fetcher, ready && !known, NO_TASK);
+  const t = known ?? (data?.id === id ? data : null);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex h-11 w-full items-center gap-3 px-3 text-left hover:bg-slate-50"
+      >
+        <span className="w-10 shrink-0 font-mono text-sm font-medium text-indigo-700">
+          {subtaskLabel(id)}
+        </span>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {t ? <StatusBadge status={t.status} /> : <Skeleton className="h-5 w-20" />}
+          <span className="truncate font-mono text-xs text-slate-500">
+            {t ? fmt(t.scheduled_run_at) : ''}
+          </span>
+        </span>
+        <span aria-hidden className="text-slate-400">
+          →
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export default function ExecutionsPage() {
   const { cfg, timezone, ready: settingsReady } = useScheduler();
   const { get, getAll, push, open, close, ready: urlReady } = useUrlState();
@@ -75,6 +122,7 @@ export default function ExecutionsPage() {
     const name = nameOf(n);
     return name ? `${name} (node ${n})` : `node ${n}`;
   };
+  const subtaskLabelCount = (n: number) => `${n} subtask${n === 1 ? '' : 's'}`;
   const fmt = (iso?: string | null) => fmtDateTime(iso, timezone, { weekday: true });
 
   // ---- state that lives in the URL ----
@@ -184,6 +232,8 @@ export default function ExecutionsPage() {
   const base = useMemo(() => {
     const s = search.trim().toLowerCase();
     return tasks.filter((t) => {
+      // Subtasks (retries) are not listed; the parent shows how many it has.
+      if (!isRootTask(t)) return false;
       if (recurringId && t.recurring_task_id !== recurringId) return false;
       if (workerParam === 'none') {
         if (t.assignment_state) return false;
@@ -216,6 +266,17 @@ export default function ExecutionsPage() {
     for (const t of base) m[t.status] = (m[t.status] || 0) + 1;
     return m;
   }, [base]);
+
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const rootTotal = useMemo(() => tasks.filter(isRootTask).length, [tasks]);
+  const loadedChildren = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of tasks) if (t.parent_id) m.set(t.parent_id, (m.get(t.parent_id) ?? 0) + 1);
+    return m;
+  }, [tasks]);
+  /** How many subtasks a root task has (what the parent says, or what has been loaded). */
+  const subtaskCount = (t: TaskExecution) =>
+    Math.max(t.child_ids?.length ?? 0, loadedChildren.get(t.id) ?? 0);
 
   // Rows of the previous query can still be in `tasks` while a new one streams in, so "loading
   // with nothing to show" is judged on the rows that pass the current filters.
@@ -334,6 +395,9 @@ export default function ExecutionsPage() {
   // Anything other than the default view (today, no status filter).
   const hasFilters = statuses.length > 0 || dayParam !== '' || workerParam !== '';
 
+  // Moves the dialog to another task (parent / subtask). A push, so Back returns to this one.
+  const openTask = (id: string, queueId: string) => push({ selected: id, selected_queue: queueId });
+
   // ---- rows ----
   const rowRenderer = ({ index, key, style }: ListRowProps) => {
     const t = sorted[index];
@@ -360,6 +424,9 @@ export default function ExecutionsPage() {
             <div className="mt-1 truncate font-mono text-xs text-slate-600">{t.queue_id}</div>
             <div className="mt-1 flex gap-x-3 truncate text-xs text-slate-500">
               <span>{t.execution_mode}</span>
+              {subtaskCount(t) > 0 && (
+                <span className="font-medium text-indigo-600">↳ {subtaskLabelCount(subtaskCount(t))}</span>
+              )}
               <span>
                 {t.assignment_status}
                 {t.assignment_state && ` → node ${t.assignment_state.assigned_to}`}
@@ -398,7 +465,14 @@ export default function ExecutionsPage() {
               <span className="text-slate-500"> → node {t.assignment_state.assigned_to}</span>
             )}
           </div>
-          <div className="truncate text-slate-400">{t.execution_mode}</div>
+          <div className="truncate text-slate-400">
+            {t.execution_mode}
+            {subtaskCount(t) > 0 && (
+              <span className="font-medium text-indigo-600">
+                {' · '}↳ {subtaskLabelCount(subtaskCount(t))}
+              </span>
+            )}
+          </div>
         </div>
         <div className="hidden truncate font-mono text-xs text-slate-600 lg:block">
           {t.execution_state ? prettyJson(t.execution_state.output) : '—'}
@@ -424,7 +498,7 @@ export default function ExecutionsPage() {
               'Could not load'
             ) : (
               <>
-                {`${sorted.length} of ${tasks.length} shown`}
+                {`${sorted.length} of ${rootTotal} shown`}
                 <span
                   className="ml-2 inline-flex items-center gap-1"
                   role="status"
@@ -785,6 +859,28 @@ export default function ExecutionsPage() {
                 <dd>{fmt(selected.published_at)}</dd>
                 <dt className="text-slate-500">Mode</dt>
                 <dd>{selected.execution_mode}</dd>
+                {selected.parent_id && (
+                  <>
+                    <dt className="text-slate-500">Parent task</dt>
+                    <dd>
+                      <button
+                        type="button"
+                        className="break-all text-left font-mono text-xs text-indigo-700 hover:underline"
+                        onClick={() => openTask(selected.parent_id as string, selected.queue_id)}
+                      >
+                        {selected.parent_id} →
+                      </button>
+                    </dd>
+                  </>
+                )}
+                {selected.retry_policy && !selected.retry_policy.disabled && (
+                  <>
+                    <dt className="text-slate-500">Retries</dt>
+                    <dd>
+                      {selected.retry_count ?? 0} of {selected.retry_policy.maximum_retry}
+                    </dd>
+                  </>
+                )}
                 <dt className="text-slate-500">Recurring task</dt>
                 <dd className="break-all font-mono text-xs">{selected.recurring_task_id ?? '—'}</dd>
                 {selected.cancel_reason && (
@@ -800,12 +896,39 @@ export default function ExecutionsPage() {
                     ` — ${nodeLabel(selected.assignment_state.assigned_to)} (by ${nodeLabel(selected.assignment_state.assigned_by)}, ×${selected.assignment_state.assignment_count})`}
                 </dd>
               </dl>
+              {sortedChildIds(selected).length > 0 && (
+                <div>
+                  <div className="label">Subtasks ({sortedChildIds(selected).length})</div>
+                  <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                    {sortedChildIds(selected).map((id) => (
+                      <SubtaskItem
+                        key={id}
+                        id={id}
+                        queueId={selected.queue_id}
+                        known={byId.get(id) ?? null}
+                        fmt={fmt}
+                        onOpen={() => openTask(id, selected.queue_id)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div>
                 <div className="label">Input</div>
                 <pre className="max-h-48 overflow-auto rounded-md bg-slate-900 p-3 font-mono text-xs text-slate-100">
                   {prettyJson(selected.input)}
                 </pre>
               </div>
+              {selected.execution_state?.error != null && (
+                <div>
+                  <div className="label">Error</div>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-red-950 p-3 font-mono text-xs text-red-100">
+                    {typeof selected.execution_state.error === 'string'
+                      ? selected.execution_state.error
+                      : prettyJson(selected.execution_state.error)}
+                  </pre>
+                </div>
+              )}
               <div>
                 <div className="label">Output</div>
                 <pre className="max-h-48 overflow-auto rounded-md bg-slate-900 p-3 font-mono text-xs text-slate-100">

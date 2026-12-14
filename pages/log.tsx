@@ -2,11 +2,11 @@ import Link from 'next/link';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EmptyPanel, ErrorPanel, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
-import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { describeError, getTaskExecution, isAbortError } from '@/lib/api';
 import { fmtDateTime, fmtLogTime } from '@/lib/format';
 import { parseLogLine, streamLines, tailUrlFromLogUrl } from '@/lib/logStream';
+import { sortedChildIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useUrlState } from '@/lib/useUrlState';
 import { LogEntry, TaskExecution } from '@/types/scheduler';
@@ -60,7 +60,6 @@ const LogRow = memo(function LogRow({ e, timezone }: { e: LogEntry; timezone: st
 export default function LogPage() {
   const { cfg, timezone, ready: settingsReady } = useScheduler();
   const { ready: urlReady, get } = useUrlState();
-  const toast = useToast();
   const ready = settingsReady && urlReady;
 
   const queueId = get('queue_id');
@@ -117,10 +116,8 @@ export default function LogPage() {
     };
 
     streamLines(cfg, tailUrl, ac.signal, {
-      onOpen: () => {
-        setConn('live');
-        toast.notify({ kind: 'success', title: 'Connected', message: 'Streaming the live log.' });
-      },
+      // The status line ("Live") already says it is connected; no popup.
+      onOpen: () => setConn('live'),
       onLines: (lines) => {
         for (const l of lines) pending.current.push(parseLogLine(l, seq.current++));
         if (!raf.current) raf.current = requestAnimationFrame(flush);
@@ -144,8 +141,6 @@ export default function LogPage() {
       if (raf.current) cancelAnimationFrame(raf.current);
       raf.current = 0;
     };
-    // `toast` is intentionally left out: it must not restart the stream.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tailUrl, ready, cfg, attempt]);
 
   // Sequence numbers are contiguous, so what is missing from the front was dropped.
@@ -201,6 +196,34 @@ export default function LogPage() {
                 {task && <StatusBadge status={task.status} />}
               </div>
               <div className="break-all font-mono text-xs text-slate-500">{queueId || '—'}</div>
+            </>
+          )}
+        </div>
+        {/* Parent / subtasks (retries): each has its own log. Row height is reserved. */}
+        <div className="flex min-h-[1.75rem] flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          {task && task.parent_id && (
+            <>
+              <span className="text-slate-500">Parent</span>
+              <Link
+                className="btn !px-2 !py-0.5 text-xs"
+                href={{ pathname: '/log', query: { queue_id: queueId, task_id: task.parent_id } }}
+              >
+                ↑ Log of the parent
+              </Link>
+            </>
+          )}
+          {task && sortedChildIds(task).length > 0 && (
+            <>
+              <span className="text-slate-500">Subtasks</span>
+              {sortedChildIds(task).map((id) => (
+                <Link
+                  key={id}
+                  className="btn !px-2 !py-0.5 font-mono text-xs"
+                  href={{ pathname: '/log', query: { queue_id: queueId, task_id: id } }}
+                >
+                  {subtaskLabel(id)} →
+                </Link>
+              ))}
             </>
           )}
         </div>

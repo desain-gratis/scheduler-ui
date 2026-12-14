@@ -2,6 +2,8 @@ export type ExecutionStatus =
   | 'MISSED'
   | 'PENDING'
   | 'IN_PROGRESS'
+  /** A parent whose retry (a child task) is being attempted. */
+  | 'RETRYING'
   | 'TIMEOUT'
   | 'INTERRUPTED'
   | 'CANCELLED'
@@ -11,6 +13,7 @@ export type ExecutionStatus =
 export const ALL_EXECUTION_STATUSES: ExecutionStatus[] = [
   'PENDING',
   'IN_PROGRESS',
+  'RETRYING',
   'SUCCEED',
   'FAILED',
   'TIMEOUT',
@@ -27,6 +30,14 @@ export interface ExecutionState {
   actual_run_at: string;
   completed_at: string;
   output: unknown;
+  error?: unknown;
+  error_is_retryable?: boolean;
+}
+
+export interface RetryPolicy {
+  disabled: boolean;
+  delay_strategy: string;
+  maximum_retry: number;
 }
 
 export interface AssignmentState {
@@ -50,6 +61,10 @@ export interface TaskExecution {
   assignment_state: AssignmentState | null;
   execution_mode: ExecutionMode;
   recurring_task_id: string | null;
+  /** Child tasks (retries of this task). Present on parents only. */
+  child_ids?: string[] | null;
+  retry_count?: number;
+  retry_policy?: RetryPolicy | null;
   published_at: string;
   cancel_reason?: string | null;
   /** Where the task's log lives (host of the node that ran it). Absent on older tasks. */

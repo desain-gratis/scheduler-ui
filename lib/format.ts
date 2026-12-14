@@ -3,6 +3,7 @@ import { ExecutionStatus } from '@/types/scheduler';
 export const STATUS_STYLES: Record<ExecutionStatus, { badge: string; dot: string }> = {
   PENDING: { badge: 'bg-amber-100 text-amber-800 ring-amber-200', dot: 'bg-amber-400' },
   IN_PROGRESS: { badge: 'bg-sky-100 text-sky-800 ring-sky-200', dot: 'bg-sky-500' },
+  RETRYING: { badge: 'bg-yellow-100 text-yellow-800 ring-yellow-300', dot: 'bg-yellow-500' },
   SUCCEED: { badge: 'bg-emerald-100 text-emerald-800 ring-emerald-200', dot: 'bg-emerald-500' },
   FAILED: { badge: 'bg-red-100 text-red-800 ring-red-200', dot: 'bg-red-500' },
   TIMEOUT: { badge: 'bg-orange-100 text-orange-800 ring-orange-200', dot: 'bg-orange-500' },
