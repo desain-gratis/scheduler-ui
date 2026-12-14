@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EmptyPanel, ErrorPanel, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
-import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { describeError, getTaskExecution, isAbortError } from '@/lib/api';
 import { fmtDateTime, fmtLogTime } from '@/lib/format';
@@ -61,7 +60,6 @@ const LogRow = memo(function LogRow({ e, timezone }: { e: LogEntry; timezone: st
 export default function LogPage() {
   const { cfg, timezone, ready: settingsReady } = useScheduler();
   const { ready: urlReady, get } = useUrlState();
-  const toast = useToast();
   const ready = settingsReady && urlReady;
 
   const queueId = get('queue_id');
@@ -118,10 +116,8 @@ export default function LogPage() {
     };
 
     streamLines(cfg, tailUrl, ac.signal, {
-      onOpen: () => {
-        setConn('live');
-        toast.notify({ kind: 'success', title: 'Connected', message: 'Streaming the live log.' });
-      },
+      // The status line ("Live") already says it is connected; no popup.
+      onOpen: () => setConn('live'),
       onLines: (lines) => {
         for (const l of lines) pending.current.push(parseLogLine(l, seq.current++));
         if (!raf.current) raf.current = requestAnimationFrame(flush);
@@ -145,8 +141,6 @@ export default function LogPage() {
       if (raf.current) cancelAnimationFrame(raf.current);
       raf.current = 0;
     };
-    // `toast` is intentionally left out: it must not restart the stream.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tailUrl, ready, cfg, attempt]);
 
   // Sequence numbers are contiguous, so what is missing from the front was dropped.
