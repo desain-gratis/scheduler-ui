@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EmptyPanel, ErrorPanel, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
 import { useScheduler } from '@/context/SchedulerContext';
@@ -8,7 +8,9 @@ import { fmtDateTime, fmtLogTime } from '@/lib/format';
 import { parseLogLine, streamLines, tailUrlFromLogUrl } from '@/lib/logStream';
 import { sortedRetryIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
+import { parseTaskEvent, taskSocketUrl } from '@/lib/useLiveTasks';
 import { useUrlState } from '@/lib/useUrlState';
+import { useWebSocket } from '@/lib/useWebSocket';
 import { LogEntry, TaskExecution } from '@/types/scheduler';
 
 /**
@@ -73,11 +75,44 @@ export default function LogPage() {
     [cfg, queueId, taskId],
   );
   const {
-    data: task,
+    data: fetchedTask,
     state: taskState,
     error: taskError,
     reload: reloadTask,
   } = useAsyncData(fetchTask, ready && hasParams, NO_TASK);
+
+  // Live updates: the socket has no per-task subscription, so it delivers every task event and
+  // the ones for this task (or its retries) are picked out here.
+  const [liveTask, setLiveTask] = useState<TaskExecution | null>(null);
+  const [liveRetryIds, setLiveRetryIds] = useState<string[]>([]);
+  const taskIdRef = useRef(taskId);
+  taskIdRef.current = taskId;
+  // A freshly loaded task is at least as new as events that arrived while it loaded.
+  useEffect(() => {
+    setLiveTask(null);
+    setLiveRetryIds([]);
+  }, [fetchedTask, taskId]);
+  useWebSocket({
+    url: ready && hasParams ? taskSocketUrl(cfg) : null,
+    onMessage: (data) => {
+      const t = parseTaskEvent(data);
+      if (!t) return;
+      if (t.id === taskIdRef.current) setLiveTask(t);
+      else if (t.parent_id === taskIdRef.current) {
+        setLiveRetryIds((ids) => (ids.includes(t.id) ? ids : [...ids, t.id]));
+      }
+    },
+  });
+  const task = liveTask && liveTask.id === taskId ? liveTask : fetchedTask;
+  const retryIds = useMemo(
+    () =>
+      task
+        ? Array.from(new Set([...sortedRetryIds(task), ...liveRetryIds])).sort((a, b) =>
+            a.localeCompare(b, undefined, { numeric: true }),
+          )
+        : [],
+    [task, liveRetryIds],
+  );
 
   const tailUrl = task ? tailUrlFromLogUrl(task.log_url) : null;
 
@@ -199,23 +234,23 @@ export default function LogPage() {
             </>
           )}
         </div>
-        {/* Parent / subtasks (retries): each has its own log. Row height is reserved. */}
+        {/* The task this one retries, and its retry tasks: each has its own log. Row height is reserved. */}
         <div className="flex min-h-[1.75rem] flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           {task && task.parent_id && (
             <>
-              <span className="text-slate-500">Parent</span>
+              <span className="text-slate-500">Retry of</span>
               <Link
                 className="btn !px-2 !py-0.5 text-xs"
                 href={{ pathname: '/log', query: { queue_id: queueId, task_id: task.parent_id } }}
               >
-                ↑ Log of the parent
+                ↑ Parent
               </Link>
             </>
           )}
-          {task && sortedRetryIds(task).length > 0 && (
+          {task && retryIds.length > 0 && (
             <>
-              <span className="text-slate-500">Subtasks</span>
-              {sortedRetryIds(task).map((id) => (
+              <span className="text-slate-500">Retry tasks</span>
+              {retryIds.map((id) => (
                 <Link
                   key={id}
                   className="btn !px-2 !py-0.5 font-mono text-xs"
