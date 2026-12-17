@@ -7,10 +7,15 @@ import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/Stat
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
+import {
+  cancelTaskExecution,
+  DEFAULT_CANCEL_REASON,
+  describeError,
+  getTaskExecution,
+} from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
-import { isRootTask, sortedChildIds, subtaskLabel } from '@/lib/subtasks';
+import { isRootTask, sortedRetryIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useTaskStream } from '@/lib/useTaskStream';
 import { useMediaQuery } from '@/lib/useMediaQuery';
@@ -274,9 +279,9 @@ export default function ExecutionsPage() {
     for (const t of tasks) if (t.parent_id) m.set(t.parent_id, (m.get(t.parent_id) ?? 0) + 1);
     return m;
   }, [tasks]);
-  /** How many subtasks a root task has (what the parent says, or what has been loaded). */
+  /** How many subtasks a root task has (what the parent's retry_ids say, or what has been loaded). */
   const subtaskCount = (t: TaskExecution) =>
-    Math.max(t.child_ids?.length ?? 0, loadedChildren.get(t.id) ?? 0);
+    Math.max(t.retry_ids?.length ?? 0, loadedChildren.get(t.id) ?? 0);
 
   // Rows of the previous query can still be in `tasks` while a new one streams in, so "loading
   // with nothing to show" is judged on the rows that pass the current filters.
@@ -796,7 +801,7 @@ export default function ExecutionsPage() {
                             id="cancel-reason"
                             className="input h-20"
                             maxLength={500}
-                            placeholder="Why is this being cancelled?"
+                            placeholder={`Why is this being cancelled? Default: “${DEFAULT_CANCEL_REASON}”`}
                             value={cancelReason}
                             disabled={cancelling}
                             onChange={(e) => setCancelReason(e.target.value)}
@@ -896,11 +901,11 @@ export default function ExecutionsPage() {
                     ` — ${nodeLabel(selected.assignment_state.assigned_to)} (by ${nodeLabel(selected.assignment_state.assigned_by)}, ×${selected.assignment_state.assignment_count})`}
                 </dd>
               </dl>
-              {sortedChildIds(selected).length > 0 && (
+              {sortedRetryIds(selected).length > 0 && (
                 <div>
-                  <div className="label">Subtasks ({sortedChildIds(selected).length})</div>
+                  <div className="label">Subtasks ({sortedRetryIds(selected).length})</div>
                   <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
-                    {sortedChildIds(selected).map((id) => (
+                    {sortedRetryIds(selected).map((id) => (
                       <SubtaskItem
                         key={id}
                         id={id}

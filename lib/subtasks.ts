@@ -1,7 +1,7 @@
 import { TaskExecution } from '@/types/scheduler';
 
 /**
- * Parent/child tasks. A parent has many children (`child_ids`), a child has one parent
+ * Parent/child tasks. A parent has many children (`retry_ids`), a child has one parent
  * (`parent_id`). For now children only exist for retries, and the server names them
  * "<parent id>/<n>".
  */
@@ -17,7 +17,7 @@ export function subtaskLabel(id: string): string {
   return i >= 0 && i < id.length - 1 ? `#${id.slice(i + 1)}` : id;
 }
 
-/** Child ids in natural order (#1, #2, …, #10). */
-export function sortedChildIds(t: Pick<TaskExecution, 'child_ids'>): string[] {
-  return [...(t.child_ids ?? [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+/** Retry (subtask) ids in natural order (#1, #2, …, #10). */
+export function sortedRetryIds(t: Pick<TaskExecution, 'retry_ids'>): string[] {
+  return [...(t.retry_ids ?? [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }

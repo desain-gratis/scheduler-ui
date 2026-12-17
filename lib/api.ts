@@ -157,18 +157,22 @@ export async function listTaskExecutions(
   );
 }
 
+/** Used when the person cancelling does not write a reason. */
+export const DEFAULT_CANCEL_REASON = 'Cancelled from the web UI';
+
 export async function cancelTaskExecution(
   cfg: ApiConfig,
   task: TaskExecution,
   reason?: string,
 ): Promise<unknown> {
-  const cancel_reason = reason?.trim();
+  // Always send a reason, so the server never stores a cancellation without one.
+  const cancel_reason = reason?.trim() || DEFAULT_CANCEL_REASON;
   return request(cfg, '/task/cancel', {
     method: 'POST',
     body: JSON.stringify({
       ...task,
       status: 'CANCELLED',
-      ...(cancel_reason ? { cancel_reason } : {}),
+      cancel_reason,
     }),
   });
 }

@@ -6,7 +6,7 @@ import { useScheduler } from '@/context/SchedulerContext';
 import { describeError, getTaskExecution, isAbortError } from '@/lib/api';
 import { fmtDateTime, fmtLogTime } from '@/lib/format';
 import { parseLogLine, streamLines, tailUrlFromLogUrl } from '@/lib/logStream';
-import { sortedChildIds, subtaskLabel } from '@/lib/subtasks';
+import { sortedRetryIds, subtaskLabel } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useUrlState } from '@/lib/useUrlState';
 import { LogEntry, TaskExecution } from '@/types/scheduler';
@@ -212,10 +212,10 @@ export default function LogPage() {
               </Link>
             </>
           )}
-          {task && sortedChildIds(task).length > 0 && (
+          {task && sortedRetryIds(task).length > 0 && (
             <>
               <span className="text-slate-500">Subtasks</span>
-              {sortedChildIds(task).map((id) => (
+              {sortedRetryIds(task).map((id) => (
                 <Link
                   key={id}
                   className="btn !px-2 !py-0.5 font-mono text-xs"
