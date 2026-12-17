@@ -61,8 +61,8 @@ export interface TaskExecution {
   assignment_state: AssignmentState | null;
   execution_mode: ExecutionMode;
   recurring_task_id: string | null;
-  /** Child tasks (retries of this task). Present on parents only. */
-  child_ids?: string[] | null;
+  /** Ids of the retry attempts of this task (its subtasks). Present on parents only. */
+  retry_ids?: string[] | null;
   retry_count?: number;
   retry_policy?: RetryPolicy | null;
   published_at: string;
