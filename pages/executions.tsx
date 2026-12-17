@@ -5,12 +5,13 @@ import type { ListRowProps } from 'react-virtualized';
 import Modal from '@/components/Modal';
 import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
+import TaskTree from '@/components/TaskTree';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
-import { isRootTask, sortedRetryIds, subtaskLabel } from '@/lib/subtasks';
+import { isRootTask, sortedRetryIds } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useTaskStream } from '@/lib/useTaskStream';
 import { useMediaQuery } from '@/lib/useMediaQuery';
@@ -63,54 +64,6 @@ function runTime(t: TaskExecution): number {
 /** First index scheduled at or after `ms`, or -1 when everything is in the past. */
 function findNowIndex(list: TaskExecution[], ms: number): number {
   return list.findIndex((t) => runTime(t) >= ms);
-}
-
-/** One related task (a retry, or the task it retries) in the dialog: from the list when loaded, else looked up by id. */
-function SubtaskItem({
-  id,
-  label,
-  queueId,
-  known,
-  fmt,
-  onOpen,
-}: {
-  id: string;
-  /** Shown first; defaults to the short retry number (#1). */
-  label?: string;
-  queueId: string;
-  known: TaskExecution | null;
-  fmt: (iso?: string | null) => string;
-  onOpen: () => void;
-}) {
-  const { cfg, ready } = useScheduler();
-  const fetcher = useCallback(
-    (signal: AbortSignal) => getTaskExecution(cfg, queueId, id, { signal }),
-    [cfg, queueId, id],
-  );
-  const { data } = useAsyncData(fetcher, ready && !known, NO_TASK);
-  const t = known ?? (data?.id === id ? data : null);
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex h-11 w-full items-center gap-3 px-3 text-left hover:bg-slate-50"
-      >
-        <span className="w-14 shrink-0 font-mono text-sm font-medium text-indigo-700">
-          {label ?? subtaskLabel(id)}
-        </span>
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          {t ? <StatusBadge status={t.status} /> : <Skeleton className="h-5 w-20" />}
-          <span className="truncate font-mono text-xs text-slate-500">
-            {t ? fmt(t.scheduled_run_at) : ''}
-          </span>
-        </span>
-        <span aria-hidden className="text-slate-400">
-          →
-        </span>
-      </button>
-    </li>
-  );
 }
 
 export default function ExecutionsPage() {
@@ -272,14 +225,14 @@ export default function ExecutionsPage() {
 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const rootTotal = useMemo(() => tasks.filter(isRootTask).length, [tasks]);
-  const loadedChildren = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const t of tasks) if (t.parent_id) m.set(t.parent_id, (m.get(t.parent_id) ?? 0) + 1);
+  const loadedChildIds = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const t of tasks) if (t.parent_id) m.set(t.parent_id, [...(m.get(t.parent_id) ?? []), t.id]);
     return m;
   }, [tasks]);
   /** How many retry tasks a root task has (what the parent's retry_ids say, or what has been loaded). */
   const subtaskCount = (t: TaskExecution) =>
-    Math.max(t.retry_ids?.length ?? 0, loadedChildren.get(t.id) ?? 0);
+    Math.max(t.retry_ids?.length ?? 0, loadedChildIds.get(t.id)?.length ?? 0);
 
   // Rows of the previous query can still be in `tasks` while a new one streams in, so "loading
   // with nothing to show" is judged on the rows that pass the current filters.
@@ -885,37 +838,16 @@ export default function ExecutionsPage() {
                     ` — ${nodeLabel(selected.assignment_state.assigned_to)} (by ${nodeLabel(selected.assignment_state.assigned_by)}, ×${selected.assignment_state.assignment_count})`}
                 </dd>
               </dl>
-              {selected.parent_id && (
-                <div>
-                  <div className="label">Retry of</div>
-                  <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
-                    <SubtaskItem
-                      id={selected.parent_id}
-                      label="Parent"
-                      queueId={selected.queue_id}
-                      known={byId.get(selected.parent_id) ?? null}
-                      fmt={fmt}
-                      onOpen={() => openTask(selected.parent_id as string, selected.queue_id)}
-                    />
-                  </ul>
-                </div>
-              )}
-              {sortedRetryIds(selected).length > 0 && (
-                <div>
-                  <div className="label">Retry tasks ({sortedRetryIds(selected).length})</div>
-                  <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
-                    {sortedRetryIds(selected).map((id) => (
-                      <SubtaskItem
-                        key={id}
-                        id={id}
-                        queueId={selected.queue_id}
-                        known={byId.get(id) ?? null}
-                        fmt={fmt}
-                        onOpen={() => openTask(id, selected.queue_id)}
-                      />
-                    ))}
-                  </ul>
-                </div>
+              {(selected.parent_id ||
+                sortedRetryIds(selected).length > 0 ||
+                (loadedChildIds.get(selected.id)?.length ?? 0) > 0) && (
+                <TaskTree
+                  current={selected}
+                  known={(id) => byId.get(id) ?? null}
+                  extraRetryIds={loadedChildIds.get(selected.parent_id || selected.id)}
+                  fmt={fmt}
+                  onOpen={(id) => openTask(id, selected.queue_id)}
+                />
               )}
               <div>
                 <div className="label">Input</div>
