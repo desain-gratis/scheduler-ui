@@ -7,12 +7,7 @@ import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/Stat
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import {
-  cancelTaskExecution,
-  DEFAULT_CANCEL_REASON,
-  describeError,
-  getTaskExecution,
-} from '@/lib/api';
+import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { isRootTask, sortedRetryIds, subtaskLabel } from '@/lib/subtasks';
@@ -787,27 +782,22 @@ export default function ExecutionsPage() {
                 {CANCELLABLE.includes(selected.status) && (
                   <div className={confirming ? 'w-full' : 'w-full sm:ml-auto sm:w-auto'}>
                     {confirming ? (
-                      <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-3">
-                        <p className="text-sm font-medium text-red-800">
+                      <div className="space-y-2">
+                        <p className="text-sm text-slate-600">
                           {selected.status === 'IN_PROGRESS'
-                            ? 'This execution is running now. Cancel it?'
+                            ? 'Cancel this running execution?'
                             : 'Cancel this execution?'}
                         </p>
-                        <div>
-                          <label className="label" htmlFor="cancel-reason">
-                            Reason (optional, saved with the execution)
-                          </label>
-                          <textarea
-                            id="cancel-reason"
-                            className="input h-20"
-                            maxLength={500}
-                            placeholder={`Why is this being cancelled? Default: “${DEFAULT_CANCEL_REASON}”`}
-                            value={cancelReason}
-                            disabled={cancelling}
-                            onChange={(e) => setCancelReason(e.target.value)}
-                          />
-                        </div>
-                        <div className="flex justify-end gap-2">
+                        <input
+                          aria-label="Cancel reason (optional)"
+                          className="input"
+                          maxLength={500}
+                          placeholder="Reason (optional)"
+                          value={cancelReason}
+                          disabled={cancelling}
+                          onChange={(e) => setCancelReason(e.target.value)}
+                        />
+                        <div className="flex gap-2 sm:justify-end">
                           <button
                             className="btn flex-1 sm:flex-none"
                             disabled={cancelling}
