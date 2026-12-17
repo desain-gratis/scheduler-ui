@@ -5,13 +5,13 @@ import type { ListRowProps } from 'react-virtualized';
 import Modal from '@/components/Modal';
 import { EmptyPanel, ErrorPanel, InlineError, Skeleton } from '@/components/StatePanels';
 import StatusBadge from '@/components/StatusBadge';
-import TaskTree from '@/components/TaskTree';
+import RetryList from '@/components/RetryList';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
 import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
-import { isRootTask, sortedRetryIds } from '@/lib/subtasks';
+import { isRootTask } from '@/lib/subtasks';
 import { useAsyncData } from '@/lib/useAsyncData';
 import { useTaskStream } from '@/lib/useTaskStream';
 import { useMediaQuery } from '@/lib/useMediaQuery';
@@ -732,6 +732,15 @@ export default function ExecutionsPage() {
             </EmptyPanel>
           ) : (
             <div className="space-y-4">
+              {selected.parent_id && (
+                <button
+                  type="button"
+                  className="text-sm text-indigo-700 hover:underline"
+                  onClick={() => openTask(selected.parent_id as string, selected.queue_id)}
+                >
+                  ↑ Parent task
+                </button>
+              )}
               <div className="flex flex-wrap items-center gap-3">
                 <StatusBadge status={selected.status} />
                 <code className="break-all font-mono text-xs text-slate-600">{selected.id}</code>
@@ -838,17 +847,14 @@ export default function ExecutionsPage() {
                     ` — ${nodeLabel(selected.assignment_state.assigned_to)} (by ${nodeLabel(selected.assignment_state.assigned_by)}, ×${selected.assignment_state.assignment_count})`}
                 </dd>
               </dl>
-              {(selected.parent_id ||
-                sortedRetryIds(selected).length > 0 ||
-                (loadedChildIds.get(selected.id)?.length ?? 0) > 0) && (
-                <TaskTree
-                  current={selected}
-                  known={(id) => byId.get(id) ?? null}
-                  extraRetryIds={loadedChildIds.get(selected.parent_id || selected.id)}
-                  fmt={fmt}
-                  onOpen={(id) => openTask(id, selected.queue_id)}
-                />
-              )}
+              {/* A parent lists its retry tasks; a retry task (which has none) just links up. */}
+              <RetryList
+                task={selected}
+                known={(id) => byId.get(id) ?? null}
+                extraRetryIds={loadedChildIds.get(selected.id)}
+                fmt={fmt}
+                onOpen={(id) => openTask(id, selected.queue_id)}
+              />
               <div>
                 <div className="label">Input</div>
                 <pre className="max-h-48 overflow-auto rounded-md bg-slate-900 p-3 font-mono text-xs text-slate-100">
