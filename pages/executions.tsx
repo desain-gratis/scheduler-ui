@@ -8,7 +8,13 @@ import StatusBadge from '@/components/StatusBadge';
 import RetryList from '@/components/RetryList';
 import { useToast } from '@/components/Toast';
 import { useScheduler } from '@/context/SchedulerContext';
-import { cancelTaskExecution, describeError, getTaskExecution } from '@/lib/api';
+import {
+  cancelTaskExecution,
+  describeError,
+  getTaskExecution,
+  retryBlockedReason,
+  retryTaskExecution,
+} from '@/lib/api';
 import { dayInTimezone, fmtDateTime, prettyJson } from '@/lib/format';
 import { isValidYmd } from '@/lib/params';
 import { isRootTask } from '@/lib/subtasks';
@@ -109,6 +115,8 @@ export default function ExecutionsPage() {
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState('');
   const [cancelReason, setCancelReason] = useState('');
   // Row the list should scroll to. Set for one render, then cleared (see below).
   const [scrollIndex, setScrollIndex] = useState<number | undefined>(undefined);
@@ -122,6 +130,7 @@ export default function ExecutionsPage() {
     setConfirming(false);
     setCancelReason('');
     setCancelError('');
+    setRetryError('');
   }, [selectedId]);
 
   // Workers: used for the filter and to show host names instead of node numbers.
@@ -345,6 +354,21 @@ export default function ExecutionsPage() {
       setCancelError(describeError(e));
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const retry = async (t: TaskExecution) => {
+    setRetrying(true);
+    setRetryError('');
+    try {
+      await retryTaskExecution(cfg, t);
+      toast.notify({ kind: 'success', title: 'Retry requested', message: t.queue_id });
+      reload();
+      reloadDetail();
+    } catch (e) {
+      setRetryError(describeError(e));
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -744,8 +768,21 @@ export default function ExecutionsPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <StatusBadge status={selected.status} />
                 <code className="break-all font-mono text-xs text-slate-600">{selected.id}</code>
+                {/* The reason shows as a hover tooltip; on the span, as disabled buttons may not show one. */}
+                <span
+                  className="w-full sm:ml-auto sm:w-auto"
+                  title={retryBlockedReason(selected) ?? undefined}
+                >
+                  <button
+                    className="btn w-full sm:w-auto"
+                    disabled={retrying || !!retryBlockedReason(selected)}
+                    onClick={() => retry(selected)}
+                  >
+                    {retrying ? 'Retrying…' : 'Retry'}
+                  </button>
+                </span>
                 {CANCELLABLE.includes(selected.status) && (
-                  <div className={confirming ? 'w-full' : 'w-full sm:ml-auto sm:w-auto'}>
+                  <div className={confirming ? 'w-full' : 'w-full sm:w-auto'}>
                     {confirming ? (
                       <div className="space-y-2">
                         <p className="text-sm text-slate-600">
@@ -791,6 +828,7 @@ export default function ExecutionsPage() {
                 )}
               </div>
               {cancelError && <InlineError message={`Could not cancel the execution: ${cancelError}`} />}
+              {retryError && <InlineError message={`Could not retry the execution: ${retryError}`} />}
               {selected.log_url && (
                 <Link
                   className="btn w-full justify-center sm:w-auto"
@@ -819,11 +857,11 @@ export default function ExecutionsPage() {
                 <dd>{fmt(selected.published_at)}</dd>
                 <dt className="text-slate-500">Mode</dt>
                 <dd>{selected.execution_mode}</dd>
-                {selected.retry_policy && !selected.retry_policy.disabled && (
+                {!!selected.auto_retry_policy?.maximum_retry && (
                   <>
-                    <dt className="text-slate-500">Retries</dt>
+                    <dt className="text-slate-500">Auto retries</dt>
                     <dd>
-                      {selected.retry_count ?? 0} of {selected.retry_policy.maximum_retry}
+                      {selected.retry_count ?? 0} of {selected.auto_retry_policy.maximum_retry}
                     </dd>
                   </>
                 )}
