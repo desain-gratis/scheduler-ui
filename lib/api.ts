@@ -164,7 +164,8 @@ export async function retryTaskExecution(cfg: ApiConfig, task: TaskExecution): P
 
 /** Why a task cannot be retried now, or null when it can. */
 export function retryBlockedReason(t: TaskExecution): string | null {
-  if (!['CANCELLED', 'SUCCEED', 'FAILED'].includes(t.status)) return 'Not yet completed';
+  if (t.status === 'SUCCEED') return 'Already succeeded';
+  if (!['CANCELLED', 'FAILED'].includes(t.status)) return 'Not yet completed';
   if (t.manual_retry_policy?.disabled) return 'Manual retry is disabled';
   return null;
 }
