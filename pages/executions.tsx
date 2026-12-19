@@ -768,14 +768,19 @@ export default function ExecutionsPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <StatusBadge status={selected.status} />
                 <code className="break-all font-mono text-xs text-slate-600">{selected.id}</code>
-                <button
-                  className="btn w-full sm:ml-auto sm:w-auto"
-                  disabled={retrying || !!retryBlockedReason(selected)}
+                {/* The reason shows as a hover tooltip; on the span, as disabled buttons may not show one. */}
+                <span
+                  className="w-full sm:ml-auto sm:w-auto"
                   title={retryBlockedReason(selected) ?? undefined}
-                  onClick={() => retry(selected)}
                 >
-                  {retrying ? 'Retrying…' : 'Retry'}
-                </button>
+                  <button
+                    className="btn w-full sm:w-auto"
+                    disabled={retrying || !!retryBlockedReason(selected)}
+                    onClick={() => retry(selected)}
+                  >
+                    {retrying ? 'Retrying…' : 'Retry'}
+                  </button>
+                </span>
                 {CANCELLABLE.includes(selected.status) && (
                   <div className={confirming ? 'w-full' : 'w-full sm:w-auto'}>
                     {confirming ? (
@@ -822,11 +827,6 @@ export default function ExecutionsPage() {
                   </div>
                 )}
               </div>
-              {retryBlockedReason(selected) && (
-                <p className="-mt-2 text-xs text-slate-500 sm:text-right">
-                  Retry unavailable: {retryBlockedReason(selected)}
-                </p>
-              )}
               {cancelError && <InlineError message={`Could not cancel the execution: ${cancelError}`} />}
               {retryError && <InlineError message={`Could not retry the execution: ${retryError}`} />}
               {selected.log_url && (
