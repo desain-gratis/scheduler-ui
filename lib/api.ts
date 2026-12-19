@@ -157,6 +157,18 @@ export async function listTaskExecutions(
   );
 }
 
+/** Retries a completed task (POST /task/retry, same payload as cancel). */
+export async function retryTaskExecution(cfg: ApiConfig, task: TaskExecution): Promise<unknown> {
+  return request(cfg, '/task/retry', { method: 'POST', body: JSON.stringify(task) });
+}
+
+/** Why a task cannot be retried now, or null when it can. */
+export function retryBlockedReason(t: TaskExecution): string | null {
+  if (!['CANCELLED', 'SUCCEED', 'FAILED'].includes(t.status)) return 'Not yet completed';
+  if (t.manual_retry_policy?.disabled) return 'Manual retry is disabled';
+  return null;
+}
+
 /** Used when the person cancelling does not write a reason. */
 export const DEFAULT_CANCEL_REASON = 'Cancelled from the web UI';
 

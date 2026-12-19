@@ -34,10 +34,13 @@ export interface ExecutionState {
   error_is_retryable?: boolean;
 }
 
-export interface RetryPolicy {
-  disabled: boolean;
+export interface AutoRetryPolicy {
   delay_strategy: string;
   maximum_retry: number;
+}
+
+export interface ManualRetryPolicy {
+  disabled: boolean;
 }
 
 export interface AssignmentState {
@@ -64,7 +67,8 @@ export interface TaskExecution {
   /** Ids of the retry attempts of this task (its subtasks). Present on parents only. */
   retry_ids?: string[] | null;
   retry_count?: number;
-  retry_policy?: RetryPolicy | null;
+  auto_retry_policy?: AutoRetryPolicy | null;
+  manual_retry_policy?: ManualRetryPolicy | null;
   published_at: string;
   cancel_reason?: string | null;
   /** Where the task's log lives (host of the node that ran it). Absent on older tasks. */
